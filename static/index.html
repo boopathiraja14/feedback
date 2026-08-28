@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Feedback Card Demo — Custom UI</title>
+  <style>
+    :root { font-family: system-ui, sans-serif; }
+    body { max-width: 640px; margin: 24px auto; padding: 0 16px; }
+    #log { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+    .msg { padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; line-height: 1.4; }
+    .user { align-self: flex-end; background: #2563eb; color: #fff; }
+    .agent { align-self: flex-start; background: #f1f5f9; }
+    .card { align-self: flex-start; border: 1px solid #cbd5e1; border-radius: 12px; padding: 14px; width: 100%; box-sizing: border-box; }
+    .card h3 { margin: 0 0 10px; font-size: 15px; }
+    .stars { font-size: 26px; cursor: pointer; user-select: none; }
+    .stars span { opacity: .35; }
+    .stars span.on { opacity: 1; }
+    textarea { width: 100%; box-sizing: border-box; margin: 8px 0; }
+    button { padding: 8px 14px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    #composer { display: flex; gap: 8px; }
+    #composer input { flex: 1; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <h2>⭐ Feedback Card Demo (custom UI → FastAPI)</h2>
+  <div id="log"></div>
+
+  <form id="composer" onsubmit="return onSend(event)">
+    <input id="input" autocomplete="off" placeholder="Ask something..." />
+    <button id="sendBtn" type="submit">Send</button>
+  </form>
+
+  <script>
+    // One session per browser tab. Persisted so refresh keeps the thread.
+    let sessionId = sessionStorage.getItem("sid") || null;
+
+    const log = document.getElementById("log");
+    const input = document.getElementById("input");
+    const sendBtn = document.getElementById("sendBtn");
+
+    function addMsg(text, cls) {
+      const div = document.createElement("div");
+      div.className = "msg " + cls;
+      div.textContent = text;
+      log.appendChild(div);
+      div.scrollIntoView();
+      return div;
+    }
+
+    // Core call: POST a turn to the backend, render reply, render card if any.
+    async function sendToAgent(message, displayText) {
+      addMsg(displayText ?? message, "user");
+      setBusy(true);
+      try {
+        const res = await fetch("/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message, session_id: sessionId }),
+        });
+        const data = await res.json();
+        sessionId = data.session_id;
+        sessionStorage.setItem("sid", sessionId);
+
+        if (data.reply) addMsg(data.reply, "agent");
+        if (data.card) renderCard(data.card);
+      } catch (e) {
+        addMsg("⚠️ " + e, "agent");
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    function setBusy(busy) {
+      // Block the composer while a card is open OR a request is in flight,
+      // mirroring the Streamlit demo's disabled chat input.
+      input.disabled = busy;
+      sendBtn.disabled = busy;
+    }
+
+    function onSend(ev) {
+      ev.preventDefault();
+      const text = input.value.trim();
+      if (!text) return false;
+      input.value = "";
+      sendToAgent(text);
+      return false;
+    }
+
+    // Render the fixed-shape feedback card as real widgets.
+    function renderCard(card) {
+      setBusy(true); // lock composer until this card is answered
+
+      const wrap = document.createElement("div");
+      wrap.className = "card";
+
+      const q = document.createElement("h3");
+      q.textContent = card.question;
+      wrap.appendChild(q);
+
+      // Star picker
+      let rating = 5;
+      const stars = document.createElement("div");
+      stars.className = "stars";
+      function paint() {
+        [...stars.children].forEach((s, i) => s.classList.toggle("on", i < rating));
+      }
+      for (let i = 1; i <= 5; i++) {
+        const s = document.createElement("span");
+        s.textContent = "★";
+        s.onclick = () => { rating = i; paint(); };
+        stars.appendChild(s);
+      }
+      paint();
+      wrap.appendChild(stars);
+
+      // Comment
+      const comment = document.createElement("textarea");
+      comment.placeholder = "Comment (optional)";
+      comment.rows = 2;
+      wrap.appendChild(comment);
+
+      // Submit -> auto-post as a new chat turn
+      const submit = document.createElement("button");
+      submit.textContent = "Submit feedback";
+      submit.onclick = () => {
+        let msg = `[Feedback submitted] rating=${rating}`;
+        const c = comment.value.trim();
+        if (c) msg += `, comment=${JSON.stringify(c)}`;
+
+        let display = "Submitted feedback: " + "⭐".repeat(rating);
+        if (c) display += " — " + c;
+
+        wrap.remove();               // remove card so it can't submit twice
+        sendToAgent(msg, display);   // <-- automatically submitted to the chat
+      };
+      wrap.appendChild(submit);
+
+      log.appendChild(wrap);
+      wrap.scrollIntoView();
+    }
+  </script>
+</body>
+</html>
